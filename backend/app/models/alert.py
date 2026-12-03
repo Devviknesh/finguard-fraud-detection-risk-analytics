@@ -36,6 +36,7 @@ class FraudAlert(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    demo_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
     transaction = relationship("Transaction", back_populates="fraud_alert")
     customer = relationship("Customer", back_populates="alerts")
@@ -52,9 +53,24 @@ class InvestigationNote(Base):
     alert_id: Mapped[int] = mapped_column(ForeignKey("fraud_alerts.id", ondelete="CASCADE"), nullable=False, index=True)
     author_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     note_text: Mapped[str] = mapped_column(Text, nullable=False)
+    demo_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
 
     alert = relationship("FraudAlert", back_populates="notes")
     author = relationship("User", back_populates="investigation_notes")
+
+
+class DemoAlertOverride(Base):
+    __tablename__ = "demo_alert_overrides"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    demo_session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("fraud_alerts.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    resolution_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

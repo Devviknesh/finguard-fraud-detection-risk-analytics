@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Optional, Tuple
 
@@ -7,7 +7,7 @@ from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
-from app.models.alert import AlertStatus, FraudAlert
+from app.models.alert import AlertStatus, DemoAlertOverride, FraudAlert
 from app.models.customer import Account, Customer
 from app.models.risk import RiskAssessment, RiskFactor
 from app.models.transaction import Transaction
@@ -62,7 +62,7 @@ def resolve_city_coordinates(city: str, country: str) -> Tuple[float, float, str
     return 19.0 + (h % 10) * 0.5, 73.0 + (h % 12) * 0.5, country or "India"
 
 
-def _to_list_item(tx: Transaction) -> TransactionListItem:
+def _to_list_item(tx: Transaction, alert_status_override: Optional[str] = None) -> TransactionListItem:
     ra = tx.risk_assessment
     fa = tx.fraud_alert
     return TransactionListItem(
@@ -88,9 +88,18 @@ def _to_list_item(tx: Transaction) -> TransactionListItem:
         risk_level=ra.risk_level if ra else "LOW",
         is_flagged=ra.is_flagged if ra else False,
         ml_is_anomaly=ra.ml_is_anomaly if ra else False,
-        alert_status=fa.status if fa else None,
+        alert_status=alert_status_override or (fa.status if fa else None),
         alert_id=fa.id if fa else None,
     )
+
+
+def _demo_overrides_map(db: Session, demo_sid: Optional[str]) -> Dict[int, str]:
+    if not demo_sid:
+        return {}
+    rows = db.query(DemoAlertOverride.alert_id, DemoAlertOverride.status).filter(
+        DemoAlertOverride.demo_session_id == demo_sid
+    ).all()
+    return {aid: st for aid, st in rows}
 
 
 def list_transactions(
@@ -109,6 +118,7 @@ def list_transactions(
     sort_dir: str = "desc",
     page: int = 1,
     page_size: int = 20,
+    demo_sid: Optional[str] = None,
 ) -> TransactionListResponse:
     query = (
         db.query(Transaction)
@@ -123,6 +133,8 @@ def list_transactions(
             joinedload(Transaction.fraud_alert),
         )
     )
+    if demo_sid:
+        query = query.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
 
     if search:
         term = f"%{search.strip()}%"
@@ -173,15 +185,18 @@ def list_transactions(
         .all()
     )
 
+    overrides = _demo_overrides_map(db, demo_sid)
     return TransactionListResponse(
-        items=[_to_list_item(r) for r in rows],
+        items=[_to_list_item(r, overrides.get(r.fraud_alert.id) if r.fraud_alert else None) for r in rows],
         total=total,
         page=page,
         page_size=page_size,
     )
 
 
-def get_transaction_detail(db: Session, transaction_id: int) -> TransactionDetailResponse:
+def get_transaction_detail(
+    db: Session, transaction_id: int, demo_sid: Optional[str] = None
+) -> TransactionDetailResponse:
     tx = (
         db.query(Transaction)
         .options(
@@ -193,21 +208,20 @@ def get_transaction_detail(db: Session, transaction_id: int) -> TransactionDetai
         .filter(Transaction.id == transaction_id)
         .first()
     )
-    if not tx:
+    if not tx or (demo_sid and tx.demo_session_id is not None and tx.demo_session_id != demo_sid):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
 
-    prior_stats = (
-        db.query(
-            func.count(Transaction.id),
-            func.coalesce(func.avg(Transaction.amount), 0),
-        )
-        .filter(Transaction.customer_id == tx.customer_id, Transaction.occurred_at < tx.occurred_at)
-        .first()
-    )
+    prior_q = db.query(
+        func.count(Transaction.id),
+        func.coalesce(func.avg(Transaction.amount), 0),
+    ).filter(Transaction.customer_id == tx.customer_id, Transaction.occurred_at < tx.occurred_at)
+    if demo_sid:
+        prior_q = prior_q.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
+    prior_stats = prior_q.first()
     prior_count = int(prior_stats[0] or 0)
     avg_amt = Decimal(str(round(float(prior_stats[1] or 0), 2)))
 
-    related = (
+    rel_q = (
         db.query(Transaction)
         .options(
             joinedload(Transaction.customer),
@@ -216,10 +230,10 @@ def get_transaction_detail(db: Session, transaction_id: int) -> TransactionDetai
             joinedload(Transaction.fraud_alert),
         )
         .filter(Transaction.customer_id == tx.customer_id, Transaction.id != tx.id)
-        .order_by(Transaction.occurred_at.desc())
-        .limit(8)
-        .all()
     )
+    if demo_sid:
+        rel_q = rel_q.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
+    related = rel_q.order_by(Transaction.occurred_at.desc()).limit(8).all()
 
     ra = tx.risk_assessment
     ra_out = RiskAssessmentOut(
@@ -245,11 +259,12 @@ def get_transaction_detail(db: Session, transaction_id: int) -> TransactionDetai
     )
 
     alert_dict = None
+    overrides = _demo_overrides_map(db, demo_sid)
     if tx.fraud_alert:
         alert_dict = {
             "id": tx.fraud_alert.id,
             "alert_ref": tx.fraud_alert.alert_ref,
-            "status": tx.fraud_alert.status,
+            "status": overrides.get(tx.fraud_alert.id, tx.fraud_alert.status),
             "risk_score": tx.fraud_alert.risk_score,
             "risk_level": tx.fraud_alert.risk_level,
             "resolution_reason": tx.fraud_alert.resolution_reason,
@@ -292,16 +307,45 @@ def simulate_transaction(
     payload: TransactionSimulateRequest,
     current_user: User,
     ip_address: str,
+    demo_sid: Optional[str] = None,
 ) -> TransactionSimulateResponse:
     settings = get_settings()
 
     if current_user.is_demo:
+        # Per-session simulation cap (30 per demo session)
+        if demo_sid:
+            sess_count = (
+                db.query(func.count(Transaction.id))
+                .filter(Transaction.is_simulated.is_(True), Transaction.demo_session_id == demo_sid)
+                .scalar()
+                or 0
+            )
+            if sess_count >= 30:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Session simulation cap (30) reached. Start a new browser session to reset.",
+                )
+
+        # Global demo DB growth protection: prune oldest simulated records (>1h old) if exceeding MAX_DEMO_SIMULATIONS
         sim_count = db.query(func.count(Transaction.id)).filter(Transaction.is_simulated.is_(True)).scalar() or 0
         if sim_count >= settings.MAX_DEMO_SIMULATIONS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Demo simulation cap ({settings.MAX_DEMO_SIMULATIONS}) reached. Reset demo dataset or run locally.",
-            )
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+            old_ids = [
+                r[0]
+                for r in db.query(Transaction.id)
+                .filter(Transaction.is_simulated.is_(True), Transaction.created_at < cutoff)
+                .order_by(Transaction.created_at.asc())
+                .limit(50)
+                .all()
+            ]
+            if old_ids:
+                db.query(Transaction).filter(Transaction.id.in_(old_ids)).delete(synchronize_session=False)
+                db.commit()
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Global demo simulation cap ({settings.MAX_DEMO_SIMULATIONS}) reached. Try again shortly.",
+                )
 
     customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
     if not customer:
@@ -315,7 +359,10 @@ def simulate_transaction(
     lat, lon, country = resolve_city_coordinates(payload.city, payload.country)
 
     rules_map, alert_threshold, version_tag = load_active_rules_map(db)
-    prior_history = load_customer_prior_history(db, customer.id, occurred_at)
+    prior_history = [
+        h
+        for h in load_customer_prior_history(db, customer.id, occurred_at, demo_sid=demo_sid)
+    ]
     candidate_ctx = build_candidate_context(
         customer,
         amount=payload.amount,
@@ -359,6 +406,7 @@ def simulate_transaction(
         status=payload.status,
         occurred_at=occurred_at,
         is_simulated=True,
+        demo_session_id=demo_sid,
         is_synthetic_fraud=False,
         fraud_scenario="SIMULATED_BY_USER",
     )
@@ -402,6 +450,7 @@ def simulate_transaction(
             risk_score=eval_res.risk_score,
             risk_level=eval_res.risk_level,
             status=AlertStatus.OPEN.value,
+            demo_session_id=demo_sid,
         )
         db.add(alert_obj)
         db.flush()
@@ -421,6 +470,7 @@ def simulate_transaction(
             updated_value={"status": alert_obj.status, "risk_score": alert_obj.risk_score},
             ip_address=ip_address,
             details=f"Auto-generated from simulated transaction {tx_ref}",
+            demo_session_id=demo_sid,
         )
 
     record_audit_log(
@@ -432,6 +482,7 @@ def simulate_transaction(
         updated_value={"amount": str(tx.amount), "risk_score": eval_res.risk_score, "risk_level": eval_res.risk_level},
         ip_address=ip_address,
         details=f"Simulated {tx.channel} transaction for customer {customer.customer_code}",
+        demo_session_id=demo_sid,
     )
 
     db.commit()

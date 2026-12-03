@@ -31,6 +31,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in_minutes: int
+    demo_session_id: Optional[str] = None
     user: UserSummary
 
 

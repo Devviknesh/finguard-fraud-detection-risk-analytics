@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import re
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
@@ -12,11 +14,28 @@ from app.schemas.auth import DemoLoginRequest, LoginRequest, TokenResponse, User
 from app.services.audit_service import record_audit_log
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+DEMO_SID_COOKIE = "finguard_demo_sid"
+_VALID_SID_RE = re.compile(r"^[a-fA-F0-9]{16,48}$")
 
 
-def _issue_session_response(user: User, response: Response, db: Session, ip: str, action: str) -> TokenResponse:
+def _resolve_demo_sid(request: Request, is_demo: bool) -> str | None:
+    if not is_demo:
+        return None
+    header_sid = request.headers.get("X-Demo-Session", "").strip()
+    if _VALID_SID_RE.match(header_sid):
+        return header_sid
+    cookie_sid = request.cookies.get(DEMO_SID_COOKIE, "").strip()
+    if _VALID_SID_RE.match(cookie_sid):
+        return cookie_sid
+    return secrets.token_hex(12)
+
+
+def _issue_session_response(
+    user: User, request: Request, response: Response, db: Session, ip: str, action: str
+) -> TokenResponse:
     settings = get_settings()
-    token = create_access_token(str(user.id), user.role, user.is_demo)
+    demo_sid = _resolve_demo_sid(request, user.is_demo)
+    token = create_access_token(str(user.id), user.role, user.is_demo, demo_session_id=demo_sid)
     user.last_login_at = datetime.now(timezone.utc)
 
     record_audit_log(
@@ -27,6 +46,7 @@ def _issue_session_response(user: User, response: Response, db: Session, ip: str
         resource_id=str(user.id),
         ip_address=ip,
         details=f"Authenticated as {user.role} (demo={user.is_demo})",
+        demo_session_id=demo_sid,
     )
     db.commit()
     db.refresh(user)
@@ -40,10 +60,21 @@ def _issue_session_response(user: User, response: Response, db: Session, ip: str
         max_age=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
+    if demo_sid:
+        response.set_cookie(
+            key=DEMO_SID_COOKIE,
+            value=demo_sid,
+            httponly=True,
+            secure=settings.COOKIE_SECURE,
+            samesite=settings.COOKIE_SAMESITE,
+            max_age=60 * 60 * 24,
+            path="/",
+        )
 
     return TokenResponse(
         access_token=token,
         expires_in_minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES,
+        demo_session_id=demo_sid,
         user=UserSummary.model_validate(user),
     )
 
@@ -84,7 +115,7 @@ def login(
             detail="User account is disabled",
         )
 
-    return _issue_session_response(user, response, db, ip, "AUTH_LOGIN_SUCCESS")
+    return _issue_session_response(user, request, response, db, ip, "AUTH_LOGIN_SUCCESS")
 
 
 @router.post("/demo-login", response_model=TokenResponse)
@@ -112,7 +143,7 @@ def demo_login(
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo user profile is unavailable")
 
-    return _issue_session_response(user, response, db, ip, "AUTH_DEMO_LOGIN")
+    return _issue_session_response(user, request, response, db, ip, "AUTH_DEMO_LOGIN")
 
 
 @router.post("/logout")
@@ -123,6 +154,7 @@ def logout(
     current_user: User = Depends(get_current_user),
 ):
     ip = get_client_ip(request)
+    demo_sid = getattr(request.state, "demo_session_id", None)
     record_audit_log(
         db,
         user=current_user,
@@ -131,6 +163,7 @@ def logout(
         resource_id=str(current_user.id),
         ip_address=ip,
         details="User logged out",
+        demo_session_id=demo_sid,
         commit=True,
     )
     response.delete_cookie(key=COOKIE_NAME, path="/")

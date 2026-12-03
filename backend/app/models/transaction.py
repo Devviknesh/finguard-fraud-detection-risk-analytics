@@ -32,6 +32,7 @@ class Transaction(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="SUCCESS", index=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    demo_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
     # Synthetic ground-truth columns strictly for offline evaluation & dataset verification.
     # Never passed to risk engine or ML inference.

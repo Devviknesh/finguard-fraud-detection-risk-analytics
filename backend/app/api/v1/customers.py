@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_demo_session_id
 from app.models.user import User
 from app.schemas.customer import CustomerListResponse, CustomerOut, CustomerRiskProfile
 from app.services import customer_service
@@ -48,5 +48,6 @@ def get_customer_risk_profile(
     customer_id: int,
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
-    return customer_service.get_customer_risk_profile(db, customer_id)
+    return customer_service.get_customer_risk_profile(db, customer_id, demo_sid=demo_sid)

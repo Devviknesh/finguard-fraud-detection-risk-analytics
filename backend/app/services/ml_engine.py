@@ -67,7 +67,7 @@ def train_and_evaluate_isolation_forest(
         contamination=contamination,
         max_samples="auto",
         random_state=random_state,
-        n_jobs=-1,
+        n_jobs=1,
     )
     iso_forest.fit(X_train_scaled)
 

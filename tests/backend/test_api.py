@@ -173,3 +173,57 @@ def test_end_to_end_simulation_alert_investigation_audit_and_rbac(client):
     assert sum_res.status_code == 200
     assert sum_res.json()["total_transactions"] >= 6
     assert client.get("/api/v1/analytics/model-performance", headers=auditor_headers).status_code == 200
+
+
+def test_demo_session_isolation(client):
+    sess_a = client.post(
+        "/api/v1/auth/demo-login",
+        json={"role": "analyst"},
+        headers={"X-Demo-Session": "aaaa1111bbbb2222cccc3333"},
+    )
+    assert sess_a.status_code == 200
+    headers_a = {"Authorization": f"Bearer {sess_a.json()['access_token']}"}
+
+    sess_b = client.post(
+        "/api/v1/auth/demo-login",
+        json={"role": "analyst"},
+        headers={"X-Demo-Session": "dddd4444eeee5555ffff6666"},
+    )
+    assert sess_b.status_code == 200
+    headers_b = {"Authorization": f"Bearer {sess_b.json()['access_token']}"}
+
+    # Session A simulates a critical transaction and writes a private investigation note
+    sim_a = client.post(
+        "/api/v1/transactions/simulate",
+        headers=headers_a,
+        json={
+            "customer_id": 1,
+            "amount": 135000,
+            "transaction_type": "TRANSFER",
+            "channel": "IMPS",
+            "merchant_name": "PrivateWire",
+            "merchant_category": "Cross-Border Remittance",
+            "city": "London",
+            "country": "UK",
+            "device_id": "DEV-ISOLATION-999",
+            "status": "SUCCESS",
+            "occurred_at": "2026-12-01T20:45:00Z",
+        },
+    )
+    assert sim_a.status_code == 201
+    tx_a_id = sim_a.json()["transaction"]["id"]
+    alert_a_id = sim_a.json()["alert"]["id"]
+
+    note_a = client.post(
+        f"/api/v1/alerts/{alert_a_id}/notes",
+        headers=headers_a,
+        json={"note_text": "Session A confidential investigation note"},
+    )
+    assert note_a.status_code == 201
+
+    # Session B must NOT be able to access Session A's simulated tx, alert, or note
+    assert client.get(f"/api/v1/transactions/{tx_a_id}", headers=headers_b).status_code == 404
+    assert client.get(f"/api/v1/alerts/{alert_a_id}", headers=headers_b).status_code == 404
+    tx_list_b = client.get("/api/v1/transactions?search=PrivateWire", headers=headers_b)
+    assert tx_list_b.status_code == 200
+    assert tx_list_b.json()["total"] == 0

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiFetch, setAccessToken } from "@/lib/api";
+import { apiFetch, setAccessToken, setDemoSessionId } from "@/lib/api";
 import type { TokenResponse, UserRole, UserSummary } from "@/types";
 
 interface AuthContextValue {
@@ -45,6 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setAccessToken(res.access_token);
+    if (res.demo_session_id) setDemoSessionId(res.demo_session_id);
     setUser(res.user);
     return res.user;
   }, []);
@@ -55,6 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ role }),
     });
     setAccessToken(res.access_token);
+    if (res.demo_session_id) setDemoSessionId(res.demo_session_id);
     setUser(res.user);
     return res.user;
   }, []);

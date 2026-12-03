@@ -1,4 +1,4 @@
-from app.models.alert import AlertStatus, FraudAlert, InvestigationNote
+from app.models.alert import AlertStatus, DemoAlertOverride, FraudAlert, InvestigationNote
 from app.models.audit import AuditLog
 from app.models.customer import Account, Customer
 from app.models.risk import RiskAssessment, RiskConfigVersion, RiskFactor, RiskRule
@@ -10,6 +10,7 @@ __all__ = [
     "AlertStatus",
     "AuditLog",
     "Customer",
+    "DemoAlertOverride",
     "FraudAlert",
     "InvestigationNote",
     "RiskAssessment",

@@ -52,7 +52,14 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is inactive or unavailable",
         )
+    request.state.demo_session_id = payload.get("sid") if user.is_demo else None
     return user
+
+
+def get_demo_session_id(request: Request, current_user: User = Depends(get_current_user)) -> str | None:
+    if not current_user.is_demo:
+        return None
+    return getattr(request.state, "demo_session_id", None)
 
 
 def require_roles(*allowed_roles: str) -> Callable[[User], User]:

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_client_ip, get_current_user, require_roles
+from app.core.deps import get_client_ip, get_current_user, get_demo_session_id, require_roles
 from app.core.security import rate_limiter
 from app.models.user import User, UserRole
 from app.schemas.transaction import (
@@ -38,6 +38,7 @@ def list_transactions(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     return transaction_service.list_transactions(
         db,
@@ -54,6 +55,7 @@ def list_transactions(
         sort_dir=sort_dir,
         page=page,
         page_size=page_size,
+        demo_sid=demo_sid,
     )
 
 
@@ -64,12 +66,15 @@ def export_transactions_csv(
     channel: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     ip = get_client_ip(request)
     if not rate_limiter.check(f"export:{current_user.id}", max_requests=10, window_seconds=60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Export rate limit exceeded")
 
-    csv_content = report_service.export_transactions_csv(db, risk_level=risk_level, channel=channel)
+    csv_content = report_service.export_transactions_csv(
+        db, risk_level=risk_level, channel=channel, demo_sid=demo_sid
+    )
     record_audit_log(
         db,
         user=current_user,
@@ -78,6 +83,7 @@ def export_transactions_csv(
         updated_value={"risk_level": risk_level, "channel": channel},
         ip_address=ip,
         details="Exported transactions CSV report",
+        demo_session_id=demo_sid,
         commit=True,
     )
     return Response(
@@ -93,11 +99,12 @@ def simulate_transaction(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN.value, UserRole.ANALYST.value)),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     ip = get_client_ip(request)
     if not rate_limiter.check(f"simulate:{current_user.id}", max_requests=30, window_seconds=60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Simulation rate limit exceeded")
-    return transaction_service.simulate_transaction(db, payload, current_user, ip)
+    return transaction_service.simulate_transaction(db, payload, current_user, ip, demo_sid=demo_sid)
 
 
 @router.get("/{transaction_id}", response_model=TransactionDetailResponse)
@@ -105,5 +112,6 @@ def get_transaction_detail(
     transaction_id: int,
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
-    return transaction_service.get_transaction_detail(db, transaction_id)
+    return transaction_service.get_transaction_detail(db, transaction_id, demo_sid=demo_sid)

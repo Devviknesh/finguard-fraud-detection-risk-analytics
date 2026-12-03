@@ -18,6 +18,7 @@ export interface TokenResponse {
   access_token: string;
   token_type: string;
   expires_in_minutes: number;
+  demo_session_id?: string | null;
   user: UserSummary;
 }
 

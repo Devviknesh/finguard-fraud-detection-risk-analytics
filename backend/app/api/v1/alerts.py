@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_client_ip, get_current_user, require_roles
+from app.core.deps import get_client_ip, get_current_user, get_demo_session_id, require_roles
 from app.core.security import rate_limiter
 from app.models.user import User, UserRole
 from app.schemas.alert import (
@@ -29,6 +29,7 @@ def list_alerts(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     return alert_service.list_alerts(
         db,
@@ -37,6 +38,7 @@ def list_alerts(
         search=search,
         page=page,
         page_size=page_size,
+        demo_sid=demo_sid,
     )
 
 
@@ -46,12 +48,13 @@ def export_alerts_csv(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     ip = get_client_ip(request)
     if not rate_limiter.check(f"export:{current_user.id}", max_requests=10, window_seconds=60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Export rate limit exceeded")
 
-    csv_content = report_service.export_alerts_csv(db, status_filter=status_filter)
+    csv_content = report_service.export_alerts_csv(db, status_filter=status_filter, demo_sid=demo_sid)
     record_audit_log(
         db,
         user=current_user,
@@ -60,6 +63,7 @@ def export_alerts_csv(
         updated_value={"status_filter": status_filter},
         ip_address=ip,
         details="Exported fraud alerts CSV report",
+        demo_session_id=demo_sid,
         commit=True,
     )
     return Response(
@@ -74,8 +78,9 @@ def get_alert_detail(
     alert_id: int,
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
-    return alert_service.get_alert_detail(db, alert_id)
+    return alert_service.get_alert_detail(db, alert_id, demo_sid=demo_sid)
 
 
 @router.patch("/{alert_id}/status", response_model=FraudAlertDetail)
@@ -85,8 +90,11 @@ def update_alert_status(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN.value, UserRole.ANALYST.value)),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
-    return alert_service.update_alert_status(db, alert_id, payload, current_user, get_client_ip(request))
+    return alert_service.update_alert_status(
+        db, alert_id, payload, current_user, get_client_ip(request), demo_sid=demo_sid
+    )
 
 
 @router.post("/{alert_id}/notes", response_model=InvestigationNoteOut, status_code=status.HTTP_201_CREATED)
@@ -96,5 +104,8 @@ def add_alert_note(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.ADMIN.value, UserRole.ANALYST.value)),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
-    return alert_service.add_alert_note(db, alert_id, payload, current_user, get_client_ip(request))
+    return alert_service.add_alert_note(
+        db, alert_id, payload, current_user, get_client_ip(request), demo_sid=demo_sid
+    )

@@ -29,6 +29,7 @@ def record_audit_log(
     updated_value: Any = None,
     ip_address: Optional[str] = None,
     details: Optional[str] = None,
+    demo_session_id: Optional[str] = None,
     commit: bool = False,
 ) -> AuditLog:
     """Append an audit log entry. Never store passwords, tokens, or secrets."""
@@ -43,6 +44,7 @@ def record_audit_log(
         updated_value=_serialize_value(updated_value),
         ip_address=ip_address,
         details=details,
+        demo_session_id=demo_session_id,
         created_at=datetime.now(timezone.utc),
     )
     db.add(entry)

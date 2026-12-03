@@ -29,6 +29,7 @@ def create_access_token(
     role: str,
     is_demo: bool,
     expires_delta: Optional[timedelta] = None,
+    demo_session_id: Optional[str] = None,
 ) -> str:
     settings = get_settings()
     now = datetime.now(timezone.utc)
@@ -41,6 +42,8 @@ def create_access_token(
         "exp": int(expire.timestamp()),
         "jti": secrets.token_hex(12),
     }
+    if demo_session_id:
+        payload["sid"] = demo_session_id
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 

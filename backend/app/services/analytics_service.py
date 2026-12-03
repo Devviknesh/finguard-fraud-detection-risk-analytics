@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models.alert import AlertStatus, FraudAlert
@@ -23,8 +23,11 @@ def get_dashboard_summary(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     risk_level: Optional[str] = None,
+    demo_sid: Optional[str] = None,
 ) -> DashboardSummaryResponse:
     tx_query = db.query(Transaction).outerjoin(RiskAssessment, RiskAssessment.transaction_id == Transaction.id)
+    if demo_sid:
+        tx_query = tx_query.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
     if start_date:
         tx_query = tx_query.filter(Transaction.occurred_at >= ensure_utc(start_date))
     if end_date:
@@ -43,6 +46,8 @@ def get_dashboard_summary(
     critical_risk = tx_query.filter(RiskAssessment.risk_level == "CRITICAL").count()
 
     alert_q = db.query(FraudAlert).join(Transaction, Transaction.id == FraudAlert.transaction_id)
+    if demo_sid:
+        alert_q = alert_q.filter(or_(FraudAlert.demo_session_id.is_(None), FraudAlert.demo_session_id == demo_sid))
     if start_date:
         alert_q = alert_q.filter(Transaction.occurred_at >= ensure_utc(start_date))
     if end_date:
@@ -78,6 +83,7 @@ def get_risk_distribution(
     *,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
+    demo_sid: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = (
         db.query(
@@ -87,6 +93,8 @@ def get_risk_distribution(
         )
         .join(Transaction, Transaction.id == RiskAssessment.transaction_id)
     )
+    if demo_sid:
+        query = query.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
     if start_date:
         query = query.filter(Transaction.occurred_at >= ensure_utc(start_date))
     if end_date:
@@ -111,6 +119,7 @@ def get_transaction_analytics(
     *,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
+    demo_sid: Optional[str] = None,
 ) -> Dict[str, Any]:
     base_q = (
         db.query(
@@ -123,6 +132,8 @@ def get_transaction_analytics(
         )
         .join(RiskAssessment, RiskAssessment.transaction_id == Transaction.id)
     )
+    if demo_sid:
+        base_q = base_q.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
     if start_date:
         base_q = base_q.filter(Transaction.occurred_at >= ensure_utc(start_date))
     if end_date:
@@ -200,6 +211,7 @@ def get_fraud_trends(
     *,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
+    demo_sid: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = (
         db.query(
@@ -211,6 +223,8 @@ def get_fraud_trends(
         .join(RiskAssessment, RiskAssessment.transaction_id == Transaction.id)
         .outerjoin(FraudAlert, FraudAlert.transaction_id == Transaction.id)
     )
+    if demo_sid:
+        query = query.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
     if start_date:
         query = query.filter(Transaction.occurred_at >= ensure_utc(start_date))
     if end_date:

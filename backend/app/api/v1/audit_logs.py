@@ -5,7 +5,7 @@ from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import require_roles
+from app.core.deps import get_demo_session_id, require_roles
 from app.models.audit import AuditLog
 from app.models.user import User, UserRole
 from app.schemas.risk import AuditLogListResponse, AuditLogOut
@@ -22,8 +22,11 @@ def list_audit_logs(
     page_size: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
     _current_user: User = Depends(require_roles(UserRole.ADMIN.value, UserRole.AUDITOR.value)),
+    demo_sid: str | None = Depends(get_demo_session_id),
 ):
     query = db.query(AuditLog)
+    if demo_sid:
+        query = query.filter(or_(AuditLog.demo_session_id.is_(None), AuditLog.demo_session_id == demo_sid))
     if search:
         term = f"%{search.strip()}%"
         query = query.filter(

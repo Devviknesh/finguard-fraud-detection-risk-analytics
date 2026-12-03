@@ -465,14 +465,14 @@ def load_active_rules_map(db: Session) -> Tuple[Dict[str, Dict[str, Any]], int, 
 
 
 def load_customer_prior_history(
-    db: Session, customer_id: int, before_dt: datetime
+    db: Session, customer_id: int, before_dt: datetime, demo_sid: Optional[str] = None
 ) -> List[HistoricalTxSnapshot]:
-    rows = (
-        db.query(Transaction)
-        .filter(Transaction.customer_id == customer_id, Transaction.occurred_at < before_dt)
-        .order_by(Transaction.occurred_at.asc())
-        .all()
-    )
+    from sqlalchemy import or_
+
+    q = db.query(Transaction).filter(Transaction.customer_id == customer_id, Transaction.occurred_at < before_dt)
+    if demo_sid:
+        q = q.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
+    rows = q.order_by(Transaction.occurred_at.asc()).all()
     return [
         HistoricalTxSnapshot(
             amount=float(r.amount),

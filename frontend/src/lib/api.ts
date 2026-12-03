@@ -1,5 +1,6 @@
 // In-memory access token storage (never localStorage) paired with HttpOnly cookie credentials
 let inMemoryToken: string | null = null;
+const DEMO_SID_KEY = "finguard_demo_sid";
 
 export function setAccessToken(token: string | null) {
   inMemoryToken = token;
@@ -7,6 +8,24 @@ export function setAccessToken(token: string | null) {
 
 export function getAccessToken(): string | null {
   return inMemoryToken;
+}
+
+export function getDemoSessionId(): string | null {
+  try {
+    return typeof window !== "undefined" ? window.sessionStorage.getItem(DEMO_SID_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDemoSessionId(sid: string | null) {
+  try {
+    if (typeof window === "undefined") return;
+    if (sid) window.sessionStorage.setItem(DEMO_SID_KEY, sid);
+    else window.sessionStorage.removeItem(DEMO_SID_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export const API_BASE_URL =
@@ -27,6 +46,10 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
   if (inMemoryToken) {
     headers.set("Authorization", `Bearer ${inMemoryToken}`);
+  }
+  const demoSid = getDemoSessionId();
+  if (demoSid) {
+    headers.set("X-Demo-Session", demoSid);
   }
 
   const res = await fetch(`${API_BASE_URL}${path}`, {

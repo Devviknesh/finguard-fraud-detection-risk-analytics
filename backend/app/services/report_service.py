@@ -3,7 +3,7 @@ import io
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.alert import FraudAlert
@@ -24,6 +24,7 @@ def export_transactions_csv(
     risk_level: Optional[str] = None,
     channel: Optional[str] = None,
     limit: int = 5000,
+    demo_sid: Optional[str] = None,
 ) -> str:
     query = (
         db.query(Transaction)
@@ -37,6 +38,8 @@ def export_transactions_csv(
             joinedload(Transaction.fraud_alert),
         )
     )
+    if demo_sid:
+        query = query.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
     if risk_level:
         query = query.filter(RiskAssessment.risk_level == risk_level.upper())
     if channel:
@@ -100,7 +103,9 @@ def export_transactions_csv(
     return buf.getvalue()
 
 
-def export_alerts_csv(db: Session, *, status_filter: Optional[str] = None, limit: int = 5000) -> str:
+def export_alerts_csv(
+    db: Session, *, status_filter: Optional[str] = None, limit: int = 5000, demo_sid: Optional[str] = None
+) -> str:
     query = (
         db.query(FraudAlert)
         .options(
@@ -109,6 +114,8 @@ def export_alerts_csv(db: Session, *, status_filter: Optional[str] = None, limit
             joinedload(FraudAlert.assigned_to),
         )
     )
+    if demo_sid:
+        query = query.filter(or_(FraudAlert.demo_session_id.is_(None), FraudAlert.demo_session_id == demo_sid))
     if status_filter:
         query = query.filter(FraudAlert.status == status_filter.upper())
     rows = query.order_by(desc(FraudAlert.created_at)).limit(limit).all()

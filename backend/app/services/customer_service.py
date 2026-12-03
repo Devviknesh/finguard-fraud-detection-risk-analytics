@@ -58,18 +58,21 @@ def get_customer_detail(db: Session, customer_id: int) -> CustomerOut:
     return CustomerOut.model_validate(cust)
 
 
-def get_customer_risk_profile(db: Session, customer_id: int) -> CustomerRiskProfile:
+def get_customer_risk_profile(
+    db: Session, customer_id: int, demo_sid: Optional[str] = None
+) -> CustomerRiskProfile:
     cust = db.query(Customer).options(joinedload(Customer.accounts)).filter(Customer.id == customer_id).first()
     if not cust:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
 
-    txns = (
+    tx_q = (
         db.query(Transaction)
         .options(joinedload(Transaction.risk_assessment))
         .filter(Transaction.customer_id == customer_id)
-        .order_by(desc(Transaction.occurred_at))
-        .all()
     )
+    if demo_sid:
+        tx_q = tx_q.filter(or_(Transaction.demo_session_id.is_(None), Transaction.demo_session_id == demo_sid))
+    txns = tx_q.order_by(desc(Transaction.occurred_at)).all()
 
     total_tx = len(txns)
     total_spend = sum((t.amount for t in txns), Decimal("0.00"))
@@ -90,13 +93,10 @@ def get_customer_risk_profile(db: Session, customer_id: int) -> CustomerRiskProf
     channel_counts = Counter(t.channel for t in txns)
     channel_breakdown = [{"channel": ch, "count": cnt} for ch, cnt in channel_counts.most_common()]
 
-    alerts = (
-        db.query(FraudAlert)
-        .filter(FraudAlert.customer_id == customer_id)
-        .order_by(desc(FraudAlert.created_at))
-        .limit(10)
-        .all()
-    )
+    alerts_q = db.query(FraudAlert).filter(FraudAlert.customer_id == customer_id)
+    if demo_sid:
+        alerts_q = alerts_q.filter(or_(FraudAlert.demo_session_id.is_(None), FraudAlert.demo_session_id == demo_sid))
+    alerts = alerts_q.order_by(desc(FraudAlert.created_at)).limit(10).all()
     open_alerts = sum(1 for a in alerts if a.status in {AlertStatus.OPEN.value, AlertStatus.UNDER_REVIEW.value})
     confirmed_fraud = sum(1 for a in alerts if a.status == AlertStatus.CONFIRMED_FRAUD.value)
 
