@@ -17,7 +17,26 @@ interface SimulationResult {
   disclaimer: string;
 }
 
-const CITIES = ["Mumbai", "Delhi", "Bengaluru", "Hyderabad", "Chennai", "Pune", "Kolkata", "London", "Dubai", "Singapore"];
+const CITIES = [
+  "Mumbai",
+  "Delhi",
+  "Bengaluru",
+  "Hyderabad",
+  "Chennai",
+  "Pune",
+  "Kolkata",
+  "Ahmedabad",
+  "Jaipur",
+  "Kochi",
+  "Chandigarh",
+  "Lucknow",
+  "Surat",
+  "Indore",
+  "Nagpur",
+  "London",
+  "Dubai",
+  "Singapore",
+];
 const CATEGORIES = [
   "Retail & Groceries",
   "Food & Dining",
@@ -51,6 +70,7 @@ export function SimulatorPage() {
   const [deviceId, setDeviceId] = useState("DEV-0001-HOME");
   const [txStatus, setTxStatus] = useState("SUCCESS");
   const [timeMode, setTimeMode] = useState<"now" | "daytime" | "late_night">("daytime");
+  const [presetLoading, setPresetLoading] = useState(false);
   const [result, setResult] = useState<SimulationResult | null>(null);
 
   const selectedCustomer = customersQ.data?.items.find((c) => c.id === customerId);
@@ -117,6 +137,7 @@ export function SimulatorPage() {
 
     // Fetch customer's first known device if possible
     if (preset === "normal") {
+      setPresetLoading(true);
       setAmount("1850");
       setTxType("PURCHASE");
       setChannel("UPI");
@@ -124,18 +145,18 @@ export function SimulatorPage() {
       setMerchantCategory("Food & Dining");
       setCity(homeCity);
       setCountry("India");
-      setDeviceId(`DEV-${String(customerId).padStart(4, "0")}-KNOWN`);
       setTxStatus("SUCCESS");
       setTimeMode("daytime");
-      // Try to look up exact known device from risk-profile so Normal scores 0
       try {
         const prof = await apiFetch<{ frequently_used_devices: { device_id: string; is_known: boolean }[] }>(
           `/customers/${customerId}/risk-profile`
         );
         const known = prof.frequently_used_devices.find((d) => d.is_known);
-        if (known) setDeviceId(known.device_id);
+        setDeviceId(known ? known.device_id : `DEV-${String(customerId).padStart(4, "0")}-KNOWN`);
       } catch {
-        // ignore
+        setDeviceId(`DEV-${String(customerId).padStart(4, "0")}-KNOWN`);
+      } finally {
+        setPresetLoading(false);
       }
     } else if (preset === "large") {
       setAmount("95000");
@@ -399,7 +420,7 @@ export function SimulatorPage() {
 
           <button
             type="submit"
-            disabled={isAuditor || simulateMutation.isPending}
+            disabled={isAuditor || presetLoading || simulateMutation.isPending}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-navy-900 py-2.5 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
           >
             <Play className="h-4 w-4" />
