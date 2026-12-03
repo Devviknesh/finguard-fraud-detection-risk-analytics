@@ -44,8 +44,9 @@ test("Complete FinGuard 14-step user journey & RBAC verification", async ({ page
   // 5. User simulates a normal transaction
   await page.getByRole("link", { name: /Transaction Simulator/i }).click();
   await expect(page).toHaveURL(/\/simulator/);
+  await expect(page.getByRole("button", { name: "Normal Transaction" })).toBeEnabled({ timeout: 15_000 });
   await page.getByRole("button", { name: "Normal Transaction" }).click();
-  await page.waitForTimeout(300);
+  await expect(page.getByRole("button", { name: /Run Fraud Detection Simulation/i })).toBeEnabled({ timeout: 10_000 });
   await page.getByRole("button", { name: /Run Fraud Detection Simulation/i }).click();
   await expect(page.getByText(/No risk rules triggered/i)).toBeVisible();
 

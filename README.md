@@ -7,6 +7,13 @@
 
 FinGuard is an end-to-end, production-inspired portfolio application demonstrating **banking transaction monitoring, explainable rule-based fraud scoring, unsupervised ML anomaly detection, role-based investigation workflows, and internal control auditability**.
 
+- **Live Web Application:** https://finguard-fraud-detection-risk-analy.vercel.app
+- **Live FastAPI Backend:** https://finguard-api-vdxl.onrender.com
+- **Swagger / OpenAPI Docs:** https://finguard-api-vdxl.onrender.com/docs
+- **GitHub Repository:** https://github.com/Devviknesh/finguard-fraud-detection-risk-analytics
+
+> **Note on Free-Tier Cold Starts:** Hosted on Render Free + Neon Free Postgres; initial requests after 15 minutes of inactivity may take ~30–50 seconds while the backend instance wakes up.
+
 > **Synthetic Data & Educational Disclaimer:** All customers, accounts, transactions, alerts, and evaluation metrics in FinGuard are generated from a deterministic **synthetic financial dataset** (`seed=42`, INR currency). FinGuard does not use real customer PII, perform live payment blocking, or claim compliance with RBI, AML, KYC, PCI DSS, GDPR, or ISO 27001.
 
 ---
